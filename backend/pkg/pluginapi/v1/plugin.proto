@@ -36,6 +36,8 @@ service HostService {
   // ResolveOutboundIdentity, the dedicated (equally sensitive) credential channel.
   rpc ListAccounts(ListAccountsRequest) returns (ListAccountsResponse);
   rpc ResolveOutboundIdentity(ResolveOutboundIdentityRequest) returns (ResolveOutboundIdentityResponse);
+  // Send one text-only Responses turn on the specified account, without failover.
+  rpc SendAccountMessage(SendAccountMessageRequest) returns (SendAccountMessageResponse);
 }
 
 message GetInfoRequest {}
@@ -271,4 +273,29 @@ message ResolveOutboundIdentityResponse {
   string proxy_url = 5;
   string token = 6;
   map<string, HeaderValues> headers = 7;
+}
+
+message SendAccountMessageRequest {
+  int64 account_id = 1;
+  string model = 2;
+  string instructions = 3;
+  string prompt = 4;
+  string reasoning_effort = 5;
+  reserved 6;
+  // Zero inherits the RPC deadline. A positive value can only shorten it.
+  int32 timeout_seconds = 7;
+  string request_id = 8;
+  string task_id = 9;
+  // Empty creates a fresh session. No conversation history is stored.
+  string session_key = 10;
+}
+
+message SendAccountMessageResponse {
+  // Delivery succeeded; any evaluation of the answer belongs to the plugin.
+  bool success = 1;
+  string error_code = 2;
+  string error_message = 3;
+  string text = 4;
+  string model = 5;
+  string request_id = 6;
 }

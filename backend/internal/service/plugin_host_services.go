@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
 	pluginv1 "github.com/Wei-Shaw/sub2api/pkg/pluginapi/v1"
+	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -297,6 +299,43 @@ func (s *pluginHostServiceServer) ResolveOutboundIdentity(ctx context.Context, r
 		Token:       identity.Token,
 		Headers:     headersToPlugin(identity.Headers),
 	}, nil
+}
+
+// Optional: older account directories only implement listing and identity resolution.
+type pluginAccountMessageSender interface {
+	SendPluginAccountMessage(context.Context, PluginAccountScope, *pluginv1.SendAccountMessageRequest) *pluginv1.SendAccountMessageResponse
+}
+
+func (s *pluginHostServiceServer) SendAccountMessage(ctx context.Context, req *pluginv1.SendAccountMessageRequest) (*pluginv1.SendAccountMessageResponse, error) {
+	if s == nil || s.directory == nil || s.scope.Empty() {
+		return nil, status.Error(codes.Unavailable, "账号目录不可用")
+	}
+	sender, ok := s.directory.(pluginAccountMessageSender)
+	if !ok {
+		return nil, status.Error(codes.Unimplemented, "账号目录不支持代发")
+	}
+	if req == nil || req.AccountId <= 0 || strings.TrimSpace(req.Model) == "" || strings.TrimSpace(req.Prompt) == "" || req.TimeoutSeconds < 0 {
+		return nil, status.Error(codes.InvalidArgument, "需要有效的 account_id、model、prompt 和非负 timeout_seconds")
+	}
+	if req.TimeoutSeconds > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(req.TimeoutSeconds)*time.Second)
+		defer cancel()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
+	requestID := strings.TrimSpace(req.RequestId)
+	if requestID == "" {
+		requestID = uuid.NewString()
+	}
+	slog.DebugContext(ctx, "plugin_send_account_message", "plugin", s.pluginKey, "account_id", req.AccountId, "task_id", req.TaskId, "request_id", requestID)
+	resp := sender.SendPluginAccountMessage(ctx, s.scope, req)
+	if err := ctx.Err(); err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
+	resp.RequestId = requestID
+	return resp, nil
 }
 
 // accountInfoToPlugin 把宿主的账号元数据视图映射为线上契约消息。只映射稳定的决策核心

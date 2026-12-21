@@ -358,6 +358,7 @@ const (
 	HostService_KVList_FullMethodName                  = "/sub2api.plugin.v1.HostService/KVList"
 	HostService_ListAccounts_FullMethodName            = "/sub2api.plugin.v1.HostService/ListAccounts"
 	HostService_ResolveOutboundIdentity_FullMethodName = "/sub2api.plugin.v1.HostService/ResolveOutboundIdentity"
+	HostService_SendAccountMessage_FullMethodName      = "/sub2api.plugin.v1.HostService/SendAccountMessage"
 )
 
 // HostServiceClient is the client API for HostService service.
@@ -382,6 +383,8 @@ type HostServiceClient interface {
 	// ResolveOutboundIdentity, the dedicated (equally sensitive) credential channel.
 	ListAccounts(ctx context.Context, in *ListAccountsRequest, opts ...grpc.CallOption) (*ListAccountsResponse, error)
 	ResolveOutboundIdentity(ctx context.Context, in *ResolveOutboundIdentityRequest, opts ...grpc.CallOption) (*ResolveOutboundIdentityResponse, error)
+	// Send one text-only Responses turn on the specified account, without failover.
+	SendAccountMessage(ctx context.Context, in *SendAccountMessageRequest, opts ...grpc.CallOption) (*SendAccountMessageResponse, error)
 }
 
 type hostServiceClient struct {
@@ -452,6 +455,16 @@ func (c *hostServiceClient) ResolveOutboundIdentity(ctx context.Context, in *Res
 	return out, nil
 }
 
+func (c *hostServiceClient) SendAccountMessage(ctx context.Context, in *SendAccountMessageRequest, opts ...grpc.CallOption) (*SendAccountMessageResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SendAccountMessageResponse)
+	err := c.cc.Invoke(ctx, HostService_SendAccountMessage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // HostServiceServer is the server API for HostService service.
 // All implementations must embed UnimplementedHostServiceServer
 // for forward compatibility.
@@ -474,6 +487,8 @@ type HostServiceServer interface {
 	// ResolveOutboundIdentity, the dedicated (equally sensitive) credential channel.
 	ListAccounts(context.Context, *ListAccountsRequest) (*ListAccountsResponse, error)
 	ResolveOutboundIdentity(context.Context, *ResolveOutboundIdentityRequest) (*ResolveOutboundIdentityResponse, error)
+	// Send one text-only Responses turn on the specified account, without failover.
+	SendAccountMessage(context.Context, *SendAccountMessageRequest) (*SendAccountMessageResponse, error)
 	mustEmbedUnimplementedHostServiceServer()
 }
 
@@ -501,6 +516,9 @@ func (UnimplementedHostServiceServer) ListAccounts(context.Context, *ListAccount
 }
 func (UnimplementedHostServiceServer) ResolveOutboundIdentity(context.Context, *ResolveOutboundIdentityRequest) (*ResolveOutboundIdentityResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResolveOutboundIdentity not implemented")
+}
+func (UnimplementedHostServiceServer) SendAccountMessage(context.Context, *SendAccountMessageRequest) (*SendAccountMessageResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SendAccountMessage not implemented")
 }
 func (UnimplementedHostServiceServer) mustEmbedUnimplementedHostServiceServer() {}
 func (UnimplementedHostServiceServer) testEmbeddedByValue()                     {}
@@ -631,6 +649,24 @@ func _HostService_ResolveOutboundIdentity_Handler(srv interface{}, ctx context.C
 	return interceptor(ctx, in, info, handler)
 }
 
+func _HostService_SendAccountMessage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SendAccountMessageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HostServiceServer).SendAccountMessage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: HostService_SendAccountMessage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HostServiceServer).SendAccountMessage(ctx, req.(*SendAccountMessageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // HostService_ServiceDesc is the grpc.ServiceDesc for HostService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -661,6 +697,10 @@ var HostService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ResolveOutboundIdentity",
 			Handler:    _HostService_ResolveOutboundIdentity_Handler,
+		},
+		{
+			MethodName: "SendAccountMessage",
+			Handler:    _HostService_SendAccountMessage_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
