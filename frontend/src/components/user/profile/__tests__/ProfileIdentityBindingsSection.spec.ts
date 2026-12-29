@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ProfileIdentityBindingsSection from '@/components/user/profile/ProfileIdentityBindingsSection.vue'
 import { useAppStore, useAuthStore } from '@/stores'
-import type { User } from '@/types'
+import type { PublicSettings, User } from '@/types'
 
 const routeState = vi.hoisted(() => ({
   fullPath: '/profile',
@@ -198,6 +198,7 @@ describe('ProfileIdentityBindingsSection', () => {
       },
     })
 
+    expect(wrapper.find('[data-testid="profile-binding-wechat-status"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="profile-binding-wechat-action"]').exists()).toBe(false)
   })
 
@@ -768,25 +769,115 @@ describe('ProfileIdentityBindingsSection', () => {
     expect(wrapper.text()).not.toContain('You can unbind this sign-in method.')
   })
 
-  it('hides bind actions when provider details say bindable but the provider is disabled', () => {
+  it('discovers new binding providers and excludes disabled, unknown and login-only entries', async () => {
+    const store = useAppStore()
+    const user = createUser()
+    const bindings = {
+      email: true,
+      discord: { bound: false, can_bind: true },
+      example: { bound: true, provider_label: 'Example ID', can_unbind: true },
+      unknown: true,
+      disabled: true,
+      malformed: true,
+      'invalid/path': true,
+    }
+    const wrapper = mountEmailBindingSection({ ...user, auth_bindings: bindings })
+    expect(wrapper.text()).not.toContain('Discord')
+    const settings = {
+      discord_oauth_enabled: true,
+      example_oauth_enabled: true,
+      google_oauth_enabled: true,
+      disabled_oauth_enabled: false,
+      malformed_oauth_enabled: 'true',
+      'invalid/path_oauth_enabled': true,
+    }
+    store.cachedPublicSettings = { ...settings } as unknown as PublicSettings
+    await flushPromises()
+    expect(wrapper.get('[data-testid="profile-binding-discord-action"]').text()).toBe('Bind Discord')
+    expect(wrapper.findAll('span').some(span => span.text() === 'D')).toBe(true)
+    await wrapper.get('[data-testid="profile-binding-discord-action"]').trigger('click')
+    expect(locationState.current.href).toContain('/api/v1/auth/oauth/discord/bind/start?')
+    expect(wrapper.text()).toContain('Example ID')
+    expect(wrapper.find('[data-testid="profile-binding-example-unbind"]').exists()).toBe(true)
+    for (const key of ['unknown', 'disabled', 'malformed', 'google', 'invalid/path']) {
+      expect(wrapper.find(`[data-testid="profile-binding-${key}-status"]`).exists()).toBe(false)
+    }
+    store.cachedPublicSettings = { ...settings, discord_oauth_enabled: false } as unknown as PublicSettings
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Discord')
+  })
+
+  it('uses legacy flags without binding maps and honors current settings over old props', async () => {
+    const store = useAppStore()
     const wrapper = mount(ProfileIdentityBindingsSection, {
-      global: {
-        plugins: [pinia],
+      global: { plugins: [pinia] },
+      props: {
+        user: createUser({ linuxdo_bound: true }),
+        linuxdoEnabled: true,
+        wechatEnabled: true,
       },
+    })
+    expect(wrapper.get('[data-testid="profile-binding-linuxdo-status"]').text()).toBe('Bound')
+    store.cachedPublicSettings = {
+      linuxdo_oauth_enabled: false,
+      oidc_oauth_enabled: true,
+      oidc_oauth_provider_name: 'Company Login',
+      google_oauth_enabled: true,
+    } as PublicSettings
+    await flushPromises()
+    expect(wrapper.get('[data-testid="profile-binding-oidc-action"]').text()).toBe('Bind Company Login')
+    for (const key of ['linuxdo', 'wechat', 'google']) {
+      expect(wrapper.find(`[data-testid="profile-binding-${key}-status"]`).exists()).toBe(false)
+    }
+  })
+
+  it('respects an empty primary map and does not invent providers from settings or legacy bindings', () => {
+    const wrapper = mount(ProfileIdentityBindingsSection, {
+      global: { plugins: [pinia] },
+      props: {
+        user: createUser({ auth_bindings: {}, identity_bindings: { linuxdo: true } }),
+        linuxdoEnabled: true,
+        oidcEnabled: true,
+      },
+    })
+    expect(wrapper.findAll('[data-testid$="-status"]')).toHaveLength(1)
+    expect(wrapper.find('[data-testid="profile-binding-email-status"]').exists()).toBe(true)
+  })
+
+  it('uses identity_bindings when the primary binding map is absent', () => {
+    const wrapper = mount(ProfileIdentityBindingsSection, {
+      global: { plugins: [pinia] },
+      props: {
+        user: createUser({ identity_bindings: { oidc: true } }),
+        linuxdoEnabled: true,
+        oidcEnabled: true,
+      },
+    })
+    expect(wrapper.get('[data-testid="profile-binding-oidc-status"]').text()).toBe('Bound')
+    expect(wrapper.find('[data-testid="profile-binding-linuxdo-status"]').exists()).toBe(false)
+  })
+
+  it('hides disabled providers even when already bound and restores them when enabled', async () => {
+    const wrapper = mount(ProfileIdentityBindingsSection, {
+      global: { plugins: [pinia] },
       props: {
         user: createUser({
           auth_bindings: {
-            linuxdo: { bound: false, can_bind: true },
+            linuxdo: { bound: true, can_unbind: true, display_name: 'hidden-handle' },
             oidc: { bound: false, can_bind: true },
           },
         }),
-        linuxdoEnabled: false,
-        oidcEnabled: false,
-        wechatEnabled: false,
       },
     })
 
-    expect(wrapper.find('[data-testid="profile-binding-linuxdo-action"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="profile-binding-oidc-action"]').exists()).toBe(false)
+    for (const provider of ['linuxdo', 'dingtalk', 'oidc', 'wechat']) {
+      expect(wrapper.find(`[data-testid="profile-binding-${provider}-status"]`).exists()).toBe(false)
+    }
+    expect(wrapper.text()).not.toContain('hidden-handle')
+    expect(wrapper.find('[data-testid="profile-binding-email-status"]').exists()).toBe(true)
+
+    await wrapper.setProps({ linuxdoEnabled: true, oidcEnabled: true })
+    expect(wrapper.text()).toContain('hidden-handle')
+    expect(wrapper.find('[data-testid="profile-binding-oidc-action"]').exists()).toBe(true)
   })
 })

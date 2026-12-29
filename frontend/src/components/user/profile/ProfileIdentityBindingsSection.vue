@@ -201,6 +201,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import {
   hasExplicitWeChatOAuthCapabilities,
+  isWeChatWebOAuthEnabled,
   resolveWeChatOAuthStartStrict,
   type WeChatOAuthPublicSettings,
 } from '@/api/auth'
@@ -345,7 +346,7 @@ function resolveLegacyCompatibleWeChatSettings(
 
 const wechatOAuthSettings = computed<WeChatOAuthPublicSettings | null>(() => {
   const cachedSettings = resolveLegacyCompatibleWeChatSettings(appStore.cachedPublicSettings)
-  if (cachedSettings) {
+  if (appStore.cachedPublicSettings) {
     return cachedSettings
   }
 
@@ -414,88 +415,52 @@ function getDisplayableEmail(user: User | null | undefined): string {
   return email
 }
 
-function isProviderEnabledForBinding(provider: BindableProvider): boolean {
-  if (provider === 'linuxdo') {
-    return props.linuxdoEnabled
-  }
-  if (provider === 'dingtalk') {
-    return props.dingtalkEnabled
-  }
-  if (provider === 'oidc') {
-    return props.oidcEnabled
-  }
-  return resolvedWeChatBinding.value.mode !== null
-}
+// Used for display order and for old profile responses without binding maps.
+const legacyProviders: UserAuthProvider[] = ['linuxdo', 'dingtalk', 'oidc', 'wechat']
 
-const providerItems = computed(() => [
-  {
-    provider: 'email' as const,
-    label: t('profile.authBindings.providers.email'),
-    bound: getBindingStatus('email'),
-    canBind: false,
-    canUnbind: false,
-    details: getBindingDetails('email'),
-  },
-  {
-    provider: 'linuxdo' as const,
-    label: t('profile.authBindings.providers.linuxdo'),
-    bound: getBindingStatus('linuxdo'),
-    canBind:
-      !getBindingStatus('linuxdo') &&
-      isProviderEnabledForBinding('linuxdo') &&
-      (getBindingDetails('linuxdo')?.can_bind ?? true),
-    canUnbind: Boolean(getBindingStatus('linuxdo') && getBindingDetails('linuxdo')?.can_unbind),
-    details: getBindingDetails('linuxdo'),
-  },
-  {
-    provider: 'dingtalk' as const,
-    label: t('profile.authBindings.providers.dingtalk'),
-    bound: getBindingStatus('dingtalk'),
-    canBind:
-      !getBindingStatus('dingtalk') &&
-      isProviderEnabledForBinding('dingtalk') &&
-      (getBindingDetails('dingtalk')?.can_bind ?? true),
-    canUnbind: Boolean(getBindingStatus('dingtalk') && getBindingDetails('dingtalk')?.can_unbind),
-    details: getBindingDetails('dingtalk'),
-  },
-  {
-    provider: 'oidc' as const,
-    label: t('profile.authBindings.providers.oidc', { providerName: props.oidcProviderName }),
-    bound: getBindingStatus('oidc'),
-    canBind:
-      !getBindingStatus('oidc') &&
-      isProviderEnabledForBinding('oidc') &&
-      (getBindingDetails('oidc')?.can_bind ?? true),
-    canUnbind: Boolean(getBindingStatus('oidc') && getBindingDetails('oidc')?.can_unbind),
-    details: getBindingDetails('oidc'),
-  },
-  {
-    provider: 'wechat' as const,
-    label: t('profile.authBindings.providers.wechat'),
-    bound: getBindingStatus('wechat'),
-    canBind:
-      !getBindingStatus('wechat') &&
-      isProviderEnabledForBinding('wechat') &&
-      (getBindingDetails('wechat')?.can_bind ?? true),
-    canUnbind: Boolean(getBindingStatus('wechat') && getBindingDetails('wechat')?.can_unbind),
-    details: getBindingDetails('wechat'),
-  },
-])
+const providerItems = computed(() => {
+  const user = currentUser.value
+  const bindings = user?.auth_bindings ?? user?.identity_bindings
+  const keys = bindings ? Object.keys(bindings) as UserAuthProvider[] : legacyProviders
+  const providers = [
+    'email' as const,
+    ...legacyProviders.filter(key => keys.includes(key)),
+    ...keys.filter(key => key !== 'email' && !legacyProviders.includes(key)),
+  ]
+  const settings = appStore.cachedPublicSettings
+  const flags = new Map(Object.entries(settings ?? {
+    linuxdo_oauth_enabled: props.linuxdoEnabled,
+    dingtalk_oauth_enabled: props.dingtalkEnabled,
+    oidc_oauth_enabled: props.oidcEnabled,
+  }))
+
+  return providers.filter(provider => {
+    if (provider === 'email') return true
+    if (provider === 'wechat') return isWeChatWebOAuthEnabled(wechatOAuthSettings.value)
+    // Binding endpoints use the provider ID as a single URL path segment.
+    return /^[a-z0-9][a-z0-9_-]*$/.test(provider) && flags.get(`${provider}_oauth_enabled`) === true
+  }).map(provider => {
+    const details = getBindingDetails(provider)
+    const bound = getBindingStatus(provider)
+    const label = provider === 'email' || legacyProviders.includes(provider)
+      ? t(`profile.authBindings.providers.${provider}`, { providerName: settings?.oidc_oauth_provider_name || props.oidcProviderName })
+      : details?.provider_label?.trim() || details?.label?.trim() ||
+        (provider === 'github' ? 'GitHub' : providerInitial(provider) + provider.slice(1))
+    return {
+      provider,
+      label,
+      details,
+      bound,
+      canBind: provider !== 'email' && !bound &&
+        (provider !== 'wechat' || resolvedWeChatBinding.value.mode !== null) &&
+        (details?.can_bind ?? true),
+      canUnbind: provider !== 'email' && bound && Boolean(details?.can_unbind),
+    }
+  })
+})
 
 function providerInitial(provider: UserAuthProvider): string {
-  if (provider === 'linuxdo') {
-    return 'L'
-  }
-  if (provider === 'dingtalk') {
-    return 'D'
-  }
-  if (provider === 'wechat') {
-    return 'W'
-  }
-  if (provider === 'oidc') {
-    return 'O'
-  }
-  return 'E'
+  return provider.charAt(0).toUpperCase()
 }
 
 function providerIconClass(provider: UserAuthProvider): string {

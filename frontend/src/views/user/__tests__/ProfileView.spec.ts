@@ -73,6 +73,17 @@ describe('ProfileView', () => {
     })
   })
 
+  it.each([false, true])('shows the Passkey card only when passkey_enabled is true (%s)', async enabled => {
+    fetchPublicSettingsMock.mockResolvedValueOnce({ passkey_enabled: enabled })
+    const wrapper = mount(ProfileView, {
+      shallow: true,
+      global: { stubs: { AppLayout: { template: '<div><slot /></div>' } } }
+    })
+    await flushPromises()
+    expect(wrapper.find('profile-passkey-card-stub').exists()).toBe(enabled)
+    wrapper.unmount()
+  })
+
   it('renders the simplified single-column profile shell without separate stat cards', async () => {
     const wrapper = mount(ProfileView, {
       global: {
